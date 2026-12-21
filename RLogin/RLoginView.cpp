@@ -1784,6 +1784,22 @@ RECALL:
 		// No break
 
 	case UPDATE_INVALIDATE:
+		// Palette changes invalidate the view but also need to refresh the cached background bitmap.
+		if ( m_pBitmap != NULL && m_BmpFile.m_BkColor != pDoc->m_TextRam.GetBackColor(pDoc->m_TextRam.m_DefAtt) ) {
+			COLORREF bkcolor = pDoc->m_TextRam.GetBackColor(pDoc->m_TextRam.m_DefAtt);
+			CDC *pDC = GetDC();
+			if ( pDC != NULL ) {
+				if ( m_BmpFile.m_pTextBitMap != NULL && m_BmpFile.m_pTextBitMap->m_bEnable ) {
+					// Copy the cached text and settings: GetBitmap can clear both while rebuilding.
+					CTextBitMap textBitmap;
+					textBitmap = *m_BmpFile.m_pTextBitMap;
+					CString title(m_BmpFile.m_Title);
+					m_pBitmap = m_BmpFile.GetTextBitmap(pDC, m_BmpFile.m_Width, m_BmpFile.m_Height, bkcolor, &textBitmap, title, m_BmpFile.m_Alpha, m_BmpFile.m_Style, this);
+				} else
+					m_pBitmap = m_BmpFile.GetBitmap(pDC, m_BmpFile.m_Width, m_BmpFile.m_Height, bkcolor, m_BmpFile.m_Alpha, m_BmpFile.m_Style, this);
+				ReleaseDC(pDC);
+			}
+		}
 		if ( m_HisOfs > 0 )
 			m_HisOfs += pDoc->m_TextRam.m_HisUse;
 		if ( m_HisOfs < 0 )
