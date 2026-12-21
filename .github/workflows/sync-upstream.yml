@@ -1,0 +1,40 @@
+name: Sync upstream RLogin
+
+on:
+  schedule:
+    - cron: '17 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'hitto-hub/RLogin'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out custom branch
+        uses: actions/checkout@v6
+        with:
+          ref: custom
+          fetch-depth: 0
+
+      - name: Fetch upstream and fast-forward mirror
+        shell: bash
+        run: |
+          git remote add upstream https://github.com/kmiya-culti/RLogin.git
+          git fetch --no-tags upstream master:refs/remotes/upstream/master
+          git push origin refs/remotes/upstream/master:refs/heads/master
+
+      - name: Merge upstream into custom branch
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit refs/remotes/upstream/master
+          git push origin HEAD:refs/heads/custom
