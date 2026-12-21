@@ -16,6 +16,8 @@ jobs:
   sync:
     if: github.repository == 'hitto-hub/RLogin'
     runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.merge.outputs.revision }}
 
     steps:
       - name: Check out custom branch
@@ -32,9 +34,24 @@ jobs:
           git push origin refs/remotes/upstream/master:refs/heads/master
 
       - name: Merge upstream into custom branch
+        id: merge
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          before=$(git rev-parse HEAD)
           git merge --no-edit refs/remotes/upstream/master
           git push origin HEAD:refs/heads/custom
+          after=$(git rev-parse HEAD)
+          if [ "$before" != "$after" ]; then
+            echo "revision=$after" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.revision != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yml
+    with:
+      revision: ${{ needs.sync.outputs.revision }}
