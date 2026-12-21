@@ -1810,6 +1810,15 @@ void CRLoginDoc::LogInit()
 
 		EntryText(dirs);
 
+		// Create missing log folders after expanding entry and date placeholders.
+		if ( !dirs.IsEmpty() && ::GetFileAttributes(dirs) == INVALID_FILE_ATTRIBUTES ) {
+			TCHAR path[MAX_PATH];
+			DWORD len = ::GetFullPathName(dirs, _countof(path), path, NULL);
+			if ( len > 0 && len < _countof(path) )
+				::SHCreateDirectoryEx(NULL, path, NULL);
+			// LogOpen below handles creation failures and concurrent sessions.
+		}
+
 		if ( !EntryText(name) ) {
 			name += _T("-%D");
 			EntryText(name);
