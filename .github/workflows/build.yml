@@ -1,0 +1,107 @@
+name: Build RLogin x64
+on:
+  push:
+    branches: [custom]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'hitto-hub/RLogin'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: RLogin
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+
+      - name: Find MSVC and MFC
+        shell: pwsh
+        run: |
+          $vs = & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.ATLMFC -property installationPath
+          if (!$vs) { throw 'Visual Studio with MFC not found' }
+          "VCVARS=$vs\VC\Auxiliary\Build\vcvars64.bat" >> $env:GITHUB_ENV
+          Expand-Archive ..\docs\nettle-2.0.zip -DestinationPath .
+
+      - uses: actions/cache@v4
+        id: deps
+        with:
+          path: |
+            RLogin/openssl-4.1.1
+            RLogin/libiconv-1.18
+            RLogin/zlib-1.4
+          key: win-x64-v145-openssl411-iconv118-zlib14-v1-${{ hashFiles('docs/libiconv-1.18.patch', 'RLogin/RLogin.vcxproj') }}
+
+      - name: Download and verify sources
+        if: steps.deps.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          function Expand-Source($url, $algorithm, $digest) {
+            $file = Split-Path $url -Leaf
+            Invoke-WebRequest $url -OutFile $file -MaximumRetryCount 3
+            if ((Get-FileHash $file -Algorithm $algorithm).Hash -ne $digest) { throw "Checksum mismatch for $file" }
+            tar -xf $file
+            if ($LASTEXITCODE) { throw "Cannot unpack $file" }
+          }
+          Expand-Source 'https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz' SHA256 'cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62'
+          Expand-Source 'https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz' SHA256 '02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584'
+          Expand-Source 'https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz' SHA512 'a55eb3b7b785a78ab8918db8af541c9e11deb5ff4f89d54483287711ed797d87848ce0eafffa7ce26d9a7adb4b5a9891cb484f94bd4f51d3ce97a6a47b4c719a'
+          choco install nasm -y --no-progress
+          if ($LASTEXITCODE) { throw 'NASM installation failed' }
+          'C:\Program Files\NASM' >> $env:GITHUB_PATH
+
+      - name: Compile libiconv and zlib
+        if: steps.deps.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          call "%VCVARS%" || exit /b 1
+          cd libiconv-1.18
+          "C:\Program Files\Git\usr\bin\patch.exe" --batch -p1 -i ../../docs/libiconv-1.18.patch || exit /b 1
+          cd lib
+          nmake -f Makefile.ms x64 || exit /b 1
+          cd ..\..\zlib-1.4
+          nmake -f win32\Makefile.msc CFLAGS="/MT /Ox /Gy /W1 /nologo /Fdzlib /I." zlib.lib || exit /b 1
+          mkdir x64
+          copy zlib.lib x64\ || exit /b 1
+
+      - name: Compile OpenSSL
+        if: steps.deps.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          call "%VCVARS%" || exit /b 1
+          cd openssl-4.1.1
+          perl Configure VC-WIN64A no-shared no-module enable-legacy no-tests || exit /b 1
+          nmake build_libs || exit /b 1
+
+      - name: Build unsigned Release x64
+        shell: cmd
+        run: |
+          call "%VCVARS%" || exit /b 1
+          set "CL=/source-charset:.932 /execution-charset:.932 /MP"
+          msbuild RLogin.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:PostBuildEventUseInBuild=false /p:OutDir=Release\x64\ /v:minimal || exit /b 1
+          if not exist Release\x64\RLogin.exe exit /b 1
+          copy LICENSE.txt Release\x64\ || exit /b 1
+          copy ..\LICENSE Release\x64\ || exit /b 1
+          git rev-parse HEAD > Release\x64\revision.txt
+          certutil -hashfile Release\x64\RLogin.exe SHA256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RLogin-custom-x64
+          path: |
+            RLogin/Release/x64/RLogin.exe
+            RLogin/Release/x64/LICENSE*
+            RLogin/Release/x64/revision.txt
+          if-no-files-found: error
+          retention-days: 30
