@@ -1,0 +1,57 @@
+name: Publish RLogin x64
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Build RLogin x64 run ID on custom
+        required: true
+        type: string
+  push:
+    branches: [custom]
+    paths: [.github/workflows/publish.yml]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'hitto-hub/RLogin' && github.ref == 'refs/heads/custom' &&
+      (github.event_name == 'workflow_dispatch' || github.event.before == 'e3159f14973d28a771158e881e6d0a52e39ad80d')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id || '50911934008' }}
+    steps:
+      - name: Verify build and publish unsigned binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          api="repos/$GH_REPO/actions"
+          gh api "$api/runs/$RUN_ID" > run.json
+          jq -e --arg repo "$GH_REPO" '.head_repository.full_name == $repo and .head_branch == "custom" and .path == ".github/workflows/build.yml" and (.event == "push" or .event == "workflow_dispatch") and .conclusion == "success"' run.json
+          sha=$(jq -r .head_sha run.json)
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          gh api "$api/runs/$RUN_ID/artifacts" | jq -e '[.artifacts[] | select(.name == "RLogin-custom-x64" and .expired == false)] | select(length == 1) | .[0]' > artifact.json
+          id=$(jq -r .id artifact.json)
+          digest=$(jq -r .digest artifact.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ "$RUN_ID" == 50911934008 ]]; then
+            [[ "$digest" == sha256:9eb476663b12bc162fde603760b1e462ce9860aa7bd383357028e4702abd6909 ]]
+          fi
+          gh api "$api/artifacts/$id/zip" > RLogin-custom-x64.zip
+          echo "${digest#sha256:}  RLogin-custom-x64.zip" | sha256sum -c -
+          [[ "$(unzip -p RLogin-custom-x64.zip revision.txt | tr -d '\r\n')" == "$sha" ]]
+          unzip -p RLogin-custom-x64.zip RLogin.exe > RLogin.exe
+          file RLogin.exe | grep 'PE32+.*x86-64'
+          sha256sum RLogin.exe RLogin-custom-x64.zip > SHA256SUMS.txt
+          echo "Unofficial Windows x64 build of the hitto-hub fork of RLogin. Unsigned." > notes.md
+          echo >> notes.md
+          echo "Source: $sha · [Build log](https://github.com/$GH_REPO/actions/runs/$RUN_ID)" >> notes.md
+          echo >> notes.md
+          unzip -p RLogin-custom-x64.zip LICENSE.txt >> notes.md
+          gh release create "custom-$RUN_ID" RLogin.exe RLogin-custom-x64.zip SHA256SUMS.txt \
+            --target "$sha" --title "RLogin custom x64 · $RUN_ID" --notes-file notes.md --latest
